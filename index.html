@@ -293,6 +293,17 @@
       renderDashboard();
     }
 
+    /* Captcha sederhana: soal hitung acak, dijawab sebelum kode akses dikirim. */
+    let captchaHasil = 0;
+
+    function buatCaptcha() {
+      const a = Math.floor(Math.random() * 8) + 2;
+      const b = Math.floor(Math.random() * 8) + 2;
+      captchaHasil = a + b;
+      document.getElementById('captchaSoal').innerText = a + ' + ' + b + ' = ?';
+      document.getElementById('inputCaptcha').value = '';
+    }
+
     function bukaLoginAdmin() {
       if (isAdmin()) {
         if (!window.confirm('Keluar dari mode admin?')) return;
@@ -303,6 +314,7 @@
       const err = document.getElementById('loginError');
       input.value = '';
       err.classList.add('hidden');
+      buatCaptcha();
       document.getElementById('modalLogin').classList.remove('hidden');
       setTimeout(() => input.focus(), 50);
     }
@@ -324,10 +336,18 @@
       const input = document.getElementById('inputKodeAdmin');
       const err = document.getElementById('loginError');
       const kode = input.value.trim();
+      const captcha = document.getElementById('inputCaptcha').value.trim();
 
       if (kode === '') {
         err.innerText = 'Kode akses masih kosong.';
         err.classList.remove('hidden');
+        return;
+      }
+
+      if (captcha === '' || Number(captcha) !== captchaHasil) {
+        err.innerText = 'Jawaban captcha salah.';
+        err.classList.remove('hidden');
+        buatCaptcha();
         return;
       }
 
@@ -336,6 +356,7 @@
         if (hasil.status !== 'success') {
           err.innerText = hasil.message || 'Kode akses salah.';
           err.classList.remove('hidden');
+          buatCaptcha();
           return;
         }
         simpanKodeAdmin(kode);
@@ -343,6 +364,7 @@
       } catch (e) {
         err.innerText = 'Gagal menghubungi server: ' + e.message;
         err.classList.remove('hidden');
+        buatCaptcha();
       }
     }
 
@@ -371,6 +393,7 @@
 
       isiPilihan('daftarJenis', saranaData.map(x => x.jenis));
       isiPilihan('daftarTl', saranaData.map(x => x.tl));
+      isiPilihan('daftarKesimpulan', saranaData.map(x => x.kesimpulan));
 
       document.getElementById('modalEdit').classList.remove('hidden');
     }
@@ -587,7 +610,7 @@
             return n !== '' && n !== '-' && n !== 'tanpa nama' && n !== 'undefined' && n !== 'null';
           });
 
-        statusEl.innerText = `Terhubung langsung ke API (${saranaData.length} sarana dimuat)`;
+        statusEl.innerText = `Terhubung ke Database (${saranaData.length} sarana dimuat)`;
         updateKabDropdown();
         updateJenisDropdown();
         updateTlDropdown();
@@ -875,6 +898,13 @@
         onkeydown="if(event.key==='Enter') kirimLoginAdmin()"
         placeholder="Kode akses"
         class="w-full bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-sm text-white outline-none focus:border-emerald-500">
+      <div class="flex items-center gap-2">
+        <span id="captchaSoal" class="text-sm font-semibold text-emerald-400 whitespace-nowrap"></span>
+        <input id="inputCaptcha" type="text" inputmode="numeric" autocomplete="off"
+          onkeydown="if(event.key==='Enter') kirimLoginAdmin()"
+          placeholder="Jawaban captcha"
+          class="flex-1 bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-sm text-white outline-none focus:border-emerald-500">
+      </div>
       <p id="loginError" class="hidden text-[11px] text-rose-400"></p>
       <div class="flex gap-2 justify-end pt-1">
         <button onclick="tutupModal('modalLogin')"
@@ -916,8 +946,8 @@
         </div>
 
         <label class="block text-[11px] text-slate-400 font-semibold uppercase">Kesimpulan</label>
-        <textarea id="editKesimpulan" rows="3"
-          class="w-full bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-sm text-white outline-none focus:border-emerald-500"></textarea>
+        <input id="editKesimpulan" list="daftarKesimpulan"
+          class="w-full bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-sm text-white outline-none focus:border-emerald-500">
       </div>
 
       <p id="editError" class="hidden text-[11px] text-rose-400"></p>
