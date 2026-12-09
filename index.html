@@ -156,14 +156,14 @@
         <div class="flex items-center gap-2"><span class="w-3 h-3 rounded-full bg-amber-500 inline-block"></span> Peringatan Keras </div>
         <div class="flex items-center gap-2"><span class="w-3 h-3 rounded-full bg-rose-600 inline-block"></span> PSK </div>
         <div class="flex items-center gap-2"><span class="w-3 h-3 rounded-full bg-purple-500 inline-block"></span> TL Hasil Pemeriksaan</div>
-        <div class="flex items-center gap-2"><span class="w-3 h-3 rounded-full bg-slate-500 inline-block"></span> Belum Diisi</div>
+        <div class="flex items-center gap-2"><span class="w-3 h-3 rounded-full bg-slate-500 inline-block"></span> (Kosong / belum diisi)</div>
       </div>
     </main>
 
   </div>
 
   <script>
-    const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbx0kmMhgp4RElZbD3cAw-za4WxDwFVE7JCuttvhIBjKGvtdVgbSYag5dXeu5zW3nDXIvQ/exec';
+    const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzvnEmSrR1yEMiAFfjs2TACLwjlJPLzUblouumJgL__ou87NwAy_Q7ATi5yobqwWTeJCg/exec';
 
     let saranaData = [];
     let map;
@@ -196,7 +196,7 @@
 
     function formatDate(dateString) {
       const date = parseDateStr(dateString);
-      if (!date) return dateString || '-';
+      if (!date) return '';
       return date.toLocaleDateString('id-ID', {
         day: '2-digit',
         month: 'short',
@@ -232,6 +232,71 @@
       renderDashboard();
     }
 
+    /* ===== Edit kesimpulan =====
+       Disimpan oleh Apps Script ke kolom K sheet "Data sarana" (kolom terpisah,
+       di luar area formula). Butuh token sekali saja per browser. */
+    const TOKEN_STORAGE_KEY = 'pengawasan_token_edit';
+
+    function ambilTokenEdit(paksaBaru) {
+      let token = localStorage.getItem(TOKEN_STORAGE_KEY) || '';
+      if (!token || paksaBaru) {
+        token = window.prompt('Masukkan token edit (cukup sekali, akan diingat browser ini):') || '';
+        if (token) localStorage.setItem(TOKEN_STORAGE_KEY, token);
+      }
+      return token;
+    }
+
+    async function editKesimpulan(id) {
+      const item = saranaData.find(x => x.id === id);
+      if (!item) return;
+
+      const lama = item.kesimpulan ? item.kesimpulan : '';
+      const baru = window.prompt('Kesimpulan untuk:\n' + item.nama, lama);
+      if (baru === null) return; // dibatalkan
+
+      let token = ambilTokenEdit(false);
+      if (!token) {
+        alert('Token kosong. Penyimpanan dibatalkan.');
+        return;
+      }
+
+      for (let percobaan = 0; percobaan < 2; percobaan++) {
+        try {
+          const res = await fetch(APPS_SCRIPT_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({
+              token: token,
+              aksi: 'simpanKesimpulan',
+              id: item.id,
+              nama: item.nama,
+              kesimpulan: baru
+            })
+          });
+          const hasil = await res.json();
+
+          if (hasil.status !== 'success') {
+            const pesan = hasil.message || 'tidak diketahui';
+            if (/token/i.test(pesan) && percobaan === 0) {
+              token = ambilTokenEdit(true);
+              if (token) continue;
+            }
+            alert('Gagal menyimpan: ' + pesan);
+            return;
+          }
+
+          const teks = (hasil.data && hasil.data.kesimpulan) ? hasil.data.kesimpulan : '';
+          // Kosong = kembali ke nilai asli di database (bukan teks karangan).
+          item.kesimpulan = teks === '' ? (item.kesimpulanAsli || '') : teks;
+          renderDashboard();
+          return;
+        } catch (err) {
+          alert('Gagal menghubungi server: ' + err.message);
+          return;
+        }
+      }
+    }
+
     async function fetchSheetData() {
       const statusEl = document.getElementById('syncStatus');
       statusEl.innerText = "Mengambil data terbaru dari Apps Script...";
@@ -243,43 +308,38 @@
         const result = await response.json();
         if (result.status !== "success") throw new Error(result.message || "Gagal memuat data");
 
-        const coordsKab = {
-          "Surakarta": { lat: -7.5666, lng: 110.8229 },
-          "Sukoharjo": { lat: -7.6821, lng: 110.8382 },
-          "Wonogiri": { lat: -7.8182, lng: 111.0512 },
-          "Sragen": { lat: -7.4281, lng: 111.0182 },
-          "Karanganyar": { lat: -7.5982, lng: 110.9512 }
-        };
-
         saranaData = result.data
           .map(item => {
             const namaSarana = item.nama || item.Nama || item.NAMA || item.namaSarana || item['Nama Sarana'] || item['nama_sarana'] || '';
             const alamatSarana = item.alamat || item.Alamat || item.ALAMAT || item['Alamat Sarana'] || item.alamatSarana || '';
-            const jenisSarana = item.jenis || item.Jenis || item.JENIS || item['Jenis Sarana'] || item.jenisSarana || 'Lainnya';
-            
-            const kab = item.kab || item.Kab || item.KAB || item.kabupaten || item.Kabupaten || "Surakarta";
-            const baseCoord = coordsKab[kab] || coordsKab["Surakarta"];
+            const jenisSarana = item.jenis || item.Jenis || item.JENIS || item['Jenis Sarana'] || item.jenisSarana || '';
 
+            // Kabupaten mengikuti isi database; kalau kosong biarkan kosong.
+            const kab = String(item.kab || item.Kab || item.KAB || item.kabupaten || item.Kabupaten || '').trim();
+
+            // Koordinat hanya dipakai kalau memang ada di database (tidak dikarang).
             let lat = parseFloat(item.lat || item.Lat || item.LAT || item.latitude);
             let lng = parseFloat(item.lng || item.Lng || item.LNG || item.long || item.Long || item.longitude);
-
             if (isNaN(lat) || isNaN(lng)) {
-              lat = baseCoord.lat + (Math.random() - 0.5) * 0.03;
-              lng = baseCoord.lng + (Math.random() - 0.5) * 0.03;
+              lat = null;
+              lng = null;
             }
 
             const rawTl = item.tl || item.TL || item.tindakLanjut || item.tindak_lanjut || item.status || '';
-            const tindakLanjut = rawTl.toString().trim() === '' ? 'Belum Diisi' : rawTl.toString().trim();
-            
-            const kesimpulanVal = item.kesimpulan || item.Kesimpulan || item.KESIMPULAN || item.catatan || item.Catatan || '-';
+            const tindakLanjut = String(rawTl).trim();
+
+            const rawKesimpulan = item.kesimpulan || item.Kesimpulan || item.KESIMPULAN || item.catatan || item.Catatan || '';
+            const kesimpulanVal = String(rawKesimpulan).trim();
 
             return {
-              nama: namaSarana.trim(),
-              alamat: alamatSarana.trim() !== '' ? alamatSarana : 'Alamat tidak tersedia',
+              id: item.id || null,
+              nama: String(namaSarana).trim(),
+              alamat: String(alamatSarana).trim(),
               kab: kab,
-              jenis: jenisSarana,
+              jenis: String(jenisSarana).trim(),
               tl: tindakLanjut,
               kesimpulan: kesimpulanVal,
+              kesimpulanAsli: kesimpulanVal,
               tanggal: item.tanggal || item.Tanggal || item.TANGGAL || item.tanggalPelaksanaan || item.tgl || "",
               lat: lat,
               lng: lng
@@ -376,6 +436,14 @@
           selectTL.appendChild(option);
         });
 
+        // Tindak lanjut yang kosong di database tetap bisa difilter apa adanya.
+        if (saranaData.some(item => item.tl === '')) {
+          const option = document.createElement('option');
+          option.value = '';
+          option.textContent = '(Kosong)';
+          selectTL.appendChild(option);
+        }
+
         if (Array.from(selectTL.options).some(opt => opt.value === currentValue)) {
           selectTL.value = currentValue;
         }
@@ -384,7 +452,7 @@
 
     // Pemetaan Warna Status Tindak Lanjut
     function getStatusColor(tl) {
-      if (!tl || tl === 'Belum Diisi') return "#64748b"; // Abu-abu untuk data kosong
+      if (!tl) return "#64748b"; // Abu-abu untuk data kosong
       const tLower = tl.toLowerCase();
       if (tLower.includes("psk") || tLower.includes("penghentian")) return "#e11d48"; // Merah
       if (tLower.includes("keras")) return "#f59e0b"; // Oranye / Kuning Amber
@@ -412,12 +480,12 @@
         const matchKab = selectedKab === 'ALL' || item.kab === selectedKab;
         const matchJenis = selectedJenis === 'ALL' || item.jenis.toLowerCase().includes(selectedJenis.toLowerCase());
 
-        // Logika Filter Tindak Lanjut yang Presisi
-        let matchTL = false;
+        // Logika Filter Tindak Lanjut yang Presisi (nilai kosong tetap kosong)
+        let matchTL = true;
         if (selectedTL === 'ALL') {
           matchTL = true;
-        } else if (selectedTL === 'Belum Diisi') {
-          matchTL = item.tl === 'Belum Diisi';
+        } else if (selectedTL === '') {
+          matchTL = item.tl === '';
         } else if (selectedTL === 'Peringatan') {
           matchTL = item.tl.toLowerCase().includes('peringatan') && !item.tl.toLowerCase().includes('keras');
         } else {
@@ -454,9 +522,11 @@
       }
 
       const bounds = new maplibregl.LngLatBounds();
+      let jumlahMarker = 0;
 
       filtered.forEach((item) => {
         const color = getStatusColor(item.tl);
+        const adaKoordinat = item.lat !== null && item.lng !== null;
 
         const el = document.createElement('div');
         el.style.backgroundColor = color;
@@ -480,18 +550,26 @@
             <div style="margin-top: 6px; padding: 2px 6px; border-radius: 4px; display: inline-block; font-weight: bold; background-color: ${color}33; color: ${color}; border: 1px solid ${color};">
               ${escapeHtml(item.tl)}
             </div>
+            <button onclick="event.stopPropagation(); editKesimpulan(${item.id})"
+              style="display:block; width:100%; margin-top:8px; padding:5px 8px; border-radius:4px; border:1px solid #38bdf8; background:#0284c7; color:#ffffff; font-size:11px; font-weight:bold; cursor:pointer;">
+              ✏️ Edit Kesimpulan
+            </button>
           </div>
         `;
 
-        const popup = new maplibregl.Popup({ offset: 12 }).setHTML(popupContent);
+        let marker = null;
+        if (adaKoordinat) {
+          const popup = new maplibregl.Popup({ offset: 12 }).setHTML(popupContent);
 
-        const marker = new maplibregl.Marker({ element: el })
-          .setLngLat([item.lng, item.lat])
-          .setPopup(popup)
-          .addTo(map);
+          marker = new maplibregl.Marker({ element: el })
+            .setLngLat([item.lng, item.lat])
+            .setPopup(popup)
+            .addTo(map);
 
-        currentMarkers.push(marker);
-        bounds.extend([item.lng, item.lat]);
+          currentMarkers.push(marker);
+          bounds.extend([item.lng, item.lat]);
+          jumlahMarker++;
+        }
 
         const card = document.createElement('div');
         card.className = "bg-slate-700/50 hover:bg-slate-700 border border-slate-600/50 p-3 rounded-lg cursor-pointer transition duration-150 ease-in-out space-y-2";
@@ -509,6 +587,11 @@
             <p class="text-slate-200 line-clamp-2">${escapeHtml(item.kesimpulan)}</p>
           </div>
 
+          <button onclick="event.stopPropagation(); editKesimpulan(${item.id})"
+            class="w-full text-[11px] font-semibold py-1.5 rounded-lg bg-sky-700 hover:bg-sky-600 text-white transition border border-sky-500/40">
+            ✏️ Edit Kesimpulan
+          </button>
+
           <div class="flex items-center justify-between text-[11px] text-slate-400 border-t border-slate-600/40 pt-1.5">
             <span>Jenis: <strong class="text-slate-300">${escapeHtml(item.jenis)}</strong></span>
             <span class="text-emerald-400 font-medium">📅 ${formatDate(item.tanggal)}</span>
@@ -516,6 +599,7 @@
         `;
 
         card.addEventListener('click', () => {
+          if (!marker) return;
           map.flyTo({ center: [item.lng, item.lat], zoom: 15, duration: 1200 });
           marker.togglePopup();
         });
@@ -523,9 +607,10 @@
         listContainer.appendChild(card);
       });
 
-      if (filtered.length === 1) {
-        map.flyTo({ center: [filtered[0].lng, filtered[0].lat], zoom: 15, duration: 1000 });
-      } else if (filtered.length > 1) {
+      if (jumlahMarker === 1) {
+        const satu = filtered.find(item => item.lat !== null && item.lng !== null);
+        map.flyTo({ center: [satu.lng, satu.lat], zoom: 15, duration: 1000 });
+      } else if (jumlahMarker > 1) {
         map.fitBounds(bounds, { padding: 40, maxZoom: 14 });
       }
     }
