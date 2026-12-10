@@ -40,7 +40,7 @@
         </svg>
         PENGAWASAN SARANA DI DIY
       </h1>
-      <p class="text-xs text-slate-400 mt-0.5" id="syncStatus">Menghubungkan ke Google Sheets...</p>
+      <p class="text-xs text-slate-400 mt-0.5" id="syncStatus">Menghubungkan ke Database...</p>
     </div>
     
     <!-- Filter Controls (Top Header) -->
@@ -558,7 +558,7 @@
 
     async function fetchSheetData() {
       const statusEl = document.getElementById('syncStatus');
-      statusEl.innerText = "Mengambil data terbaru dari Apps Script...";
+      statusEl.innerText = "Memuat data terbaru...";
 
       try {
         const response = await fetch(APPS_SCRIPT_URL);
